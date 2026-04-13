@@ -154,6 +154,7 @@
   <div class="status-bar">
     <div class="status-dot" id="statusDot"></div>
     <span class="status-text" id="statusText">Disconnected</span>
+    <span class="badge" id="latencyBadge">Latency: --</span>
     <span class="badge" id="modelBadge">Model: gpt-4o-transcribe</span>
   </div>
 
@@ -240,7 +241,10 @@ let committedTranscripts = [];
 let currentDelta = '';
 let itemTranscripts = {};
 let itemOrder = [];
+let itemCommitTimestamps = {};
+let latencySamples = [];
 const TARGET_SAMPLE_RATE = 24000;
+const latencyBadge = $('#latencyBadge');
 
 function setStatus(state, text) {
   statusDot.className = 'status-dot ' + state;
@@ -343,16 +347,19 @@ async function startRecording() {
       switch (data.type) {
         case 'input_audio_buffer.committed': {
           const itemId = data.item_id;
-          if (itemId && !itemOrder.includes(itemId)) {
-            if (data.previous_item_id) {
-              const prevIdx = itemOrder.indexOf(data.previous_item_id);
-              if (prevIdx !== -1) {
-                itemOrder.splice(prevIdx + 1, 0, itemId);
+          if (itemId) {
+            itemCommitTimestamps[itemId] = performance.now();
+            if (!itemOrder.includes(itemId)) {
+              if (data.previous_item_id) {
+                const prevIdx = itemOrder.indexOf(data.previous_item_id);
+                if (prevIdx !== -1) {
+                  itemOrder.splice(prevIdx + 1, 0, itemId);
+                } else {
+                  itemOrder.push(itemId);
+                }
               } else {
                 itemOrder.push(itemId);
               }
-            } else {
-              itemOrder.push(itemId);
             }
           }
           currentDelta = '';
@@ -370,6 +377,14 @@ async function startRecording() {
           const itemId = data.item_id;
           if (itemId) {
             itemTranscripts[itemId] = data.transcript || '';
+            if (itemCommitTimestamps[itemId]) {
+              const latency = Math.round(performance.now() - itemCommitTimestamps[itemId]);
+              latencySamples.push(latency);
+              if (latencySamples.length > 10) latencySamples.shift();
+              const avg = Math.round(latencySamples.reduce((a, b) => a + b, 0) / latencySamples.length);
+              latencyBadge.textContent = 'Latency: ' + avg + 'ms';
+              delete itemCommitTimestamps[itemId];
+            }
           }
           currentDelta = '';
           rebuildCommittedText();
@@ -452,6 +467,9 @@ function stopRecording() {
   }
   currentDelta = '';
   interimEl.textContent = '';
+  itemCommitTimestamps = {};
+  latencySamples = [];
+  latencyBadge.textContent = 'Latency: --';
   setStatus('', 'Disconnected');
   btnStart.disabled = false;
   btnStop.disabled = true;
@@ -476,10 +494,13 @@ btnClear.addEventListener('click', () => {
   committedTranscripts = [];
   itemTranscripts = {};
   itemOrder = [];
+  itemCommitTimestamps = {};
+  latencySamples = [];
   currentDelta = '';
   committedEl.textContent = '';
   interimEl.textContent = '';
   placeholder.style.display = 'block';
+  latencyBadge.textContent = 'Latency: --';
 });
 </script>
 

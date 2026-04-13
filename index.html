@@ -310,7 +310,8 @@ async function startRecording() {
 
     ws.onopen = () => {
       setStatus('connected', 'Connected — configuring session...');
-
+      // https://developers.openai.com/api/reference/resources/realtime/client-events#(resource) realtime > (model) realtime_transcription_session_create_request > (schema)](https://developers.openai.com/api/reference/resources/realtime/client-events#(resource)%20realtime%20%3E%20(model)%20realtime_transcription_session_create_request%20%3E%20(schema))
+      // recommended 24k sample rate
       ws.send(JSON.stringify({
         type: 'session.update',
         session: {

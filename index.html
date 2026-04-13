@@ -1,0 +1,487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OpenAI Real-time Speech to Text</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, sans-serif;
+    background: #0f1117;
+    color: #e1e4e8;
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    padding: 2rem 1rem;
+  }
+
+  .container {
+    width: 100%;
+    max-width: 720px;
+  }
+
+  h1 {
+    font-size: 1.5rem;
+    font-weight: 600;
+    margin-bottom: 1.5rem;
+    color: #f0f2f5;
+  }
+
+  .status-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+    padding: 0.6rem 1rem;
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    font-size: 0.8rem;
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #484f58;
+    flex-shrink: 0;
+    transition: background 0.3s;
+  }
+  .status-dot.connecting { background: #d29922; }
+  .status-dot.connected  { background: #3fb950; }
+  .status-dot.recording  { background: #f85149; animation: pulse 1.2s infinite; }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+
+  .status-text { flex: 1; color: #8b949e; }
+  .badge {
+    font-size: 0.75rem;
+    padding: 0.2rem 0.5rem;
+    background: #21262d;
+    border-radius: 6px;
+    color: #8b949e;
+  }
+
+  .controls {
+    display: flex;
+    gap: 0.75rem;
+    margin-bottom: 1.25rem;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .lang-select {
+    padding: 0.55rem 0.75rem;
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    background: #21262d;
+    color: #e1e4e8;
+    font-size: 0.85rem;
+    font-weight: 500;
+    cursor: pointer;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .lang-select:focus { border-color: #58a6ff; }
+
+  button {
+    padding: 0.65rem 1.5rem;
+    border: none;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.2s, transform 0.1s;
+  }
+  button:active { transform: scale(0.97); }
+  button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  .btn-start { background: #238636; color: #fff; }
+  .btn-stop  { background: #da3633; color: #fff; }
+  .btn-copy  { background: #30363d; color: #e1e4e8; margin-left: auto; }
+  .btn-clear { background: #30363d; color: #e1e4e8; }
+
+  .transcript-section {
+    background: #161b22;
+    border: 1px solid #30363d;
+    border-radius: 12px;
+    padding: 1.25rem;
+    min-height: 200px;
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+
+  .transcript-section::-webkit-scrollbar { width: 6px; }
+  .transcript-section::-webkit-scrollbar-track { background: transparent; }
+  .transcript-section::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+
+  .transcript-committed {
+    font-size: 0.95rem;
+    line-height: 1.7;
+    color: #e1e4e8;
+  }
+
+  .transcript-interim {
+    font-size: 0.95rem;
+    line-height: 1.7;
+    color: #6e7681;
+    font-style: italic;
+  }
+
+  .transcript-placeholder {
+    color: #484f58;
+    font-size: 0.9rem;
+    text-align: center;
+    padding: 3rem 0;
+  }
+
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>OpenAI Real-time Speech to Text</h1>
+
+  <div class="status-bar">
+    <div class="status-dot" id="statusDot"></div>
+    <span class="status-text" id="statusText">Disconnected</span>
+    <span class="badge" id="modelBadge">Model: gpt-4o-transcribe</span>
+  </div>
+
+  <div class="controls">
+    <button class="btn-start" id="btnStart">Start Recording</button>
+    <button class="btn-stop" id="btnStop" disabled>Stop</button>
+    <select class="lang-select" id="modelSelect">
+      <option value="gpt-4o-transcribe">gpt-4o-transcribe</option>
+      <option value="gpt-4o-mini-transcribe">gpt-4o-mini-transcribe</option>
+    </select>
+    <select class="lang-select" id="langSelect">
+      <option value="">Auto-detect</option>
+      <option value="en">English</option>
+      <option value="zh">Chinese</option>
+      <option value="ta">Tamil</option>
+      <option value="ms">Malay</option>
+    </select>
+    <button class="btn-clear" id="btnClear">Clear</button>
+    <button class="btn-copy" id="btnCopy">Copy</button>
+  </div>
+
+  <div class="transcript-section" id="transcriptSection">
+    <div class="transcript-placeholder" id="placeholder">Transcription will appear here...</div>
+    <div class="transcript-committed" id="committedText"></div>
+    <div class="transcript-interim" id="interimText"></div>
+  </div>
+</div>
+
+<script>
+const WORKLET_CODE = `
+class PCMProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._buffer = [];
+    this._bufferSize = 2400; // 100ms at 24kHz
+  }
+
+  process(inputs) {
+    const input = inputs[0];
+    if (!input || !input[0]) return true;
+
+    const samples = input[0];
+    for (let i = 0; i < samples.length; i++) {
+      this._buffer.push(samples[i]);
+    }
+
+    while (this._buffer.length >= this._bufferSize) {
+      const chunk = this._buffer.splice(0, this._bufferSize);
+      const int16 = new Int16Array(chunk.length);
+      for (let i = 0; i < chunk.length; i++) {
+        const s = Math.max(-1, Math.min(1, chunk[i]));
+        int16[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+      }
+      this.port.postMessage(int16.buffer, [int16.buffer]);
+    }
+
+    return true;
+  }
+}
+registerProcessor('pcm-processor', PCMProcessor);
+`;
+
+const $ = (sel) => document.querySelector(sel);
+
+const btnStart     = $('#btnStart');
+const btnStop      = $('#btnStop');
+const btnCopy      = $('#btnCopy');
+const btnClear     = $('#btnClear');
+const modelSelect  = $('#modelSelect');
+const langSelect   = $('#langSelect');
+const statusDot    = $('#statusDot');
+const statusText   = $('#statusText');
+const modelBadge   = $('#modelBadge');
+const committedEl  = $('#committedText');
+const interimEl    = $('#interimText');
+const placeholder  = $('#placeholder');
+const transcriptSection = $('#transcriptSection');
+
+let ws = null;
+let audioContext = null;
+let mediaStream = null;
+let workletNode = null;
+let committedTranscripts = [];
+let currentDelta = '';
+let itemTranscripts = {};
+let itemOrder = [];
+const TARGET_SAMPLE_RATE = 24000;
+
+function setStatus(state, text) {
+  statusDot.className = 'status-dot ' + state;
+  statusText.textContent = text;
+}
+
+function rebuildCommittedText() {
+  committedTranscripts = itemOrder.map(id => itemTranscripts[id]).filter(Boolean);
+  const hasContent = committedTranscripts.length > 0 || currentDelta;
+  placeholder.style.display = hasContent ? 'none' : 'block';
+  committedEl.textContent = committedTranscripts.join(' ');
+  interimEl.textContent = currentDelta;
+  transcriptSection.scrollTop = transcriptSection.scrollHeight;
+}
+
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode.apply(null, slice);
+  }
+  return btoa(binary);
+}
+
+async function getToken(model) {
+  const resp = await fetch(`/api/token?model=${encodeURIComponent(model)}`);
+  if (!resp.ok) throw new Error('Failed to get token');
+  const data = await resp.json();
+  return data.token;
+}
+
+async function startRecording() {
+  btnStart.disabled = true;
+  btnStop.disabled = false;
+  modelSelect.disabled = true;
+  langSelect.disabled = true;
+  setStatus('connecting', 'Connecting...');
+
+  const selectedModel = modelSelect.value;
+  const selectedLang = langSelect.value;
+
+  try {
+    const token = await getToken(selectedModel);
+
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+      }
+    });
+
+    audioContext = new AudioContext({ sampleRate: TARGET_SAMPLE_RATE });
+
+    const wsUrl = 'wss://api.openai.com/v1/realtime?intent=transcription';
+    ws = new WebSocket(wsUrl, [
+      'realtime',
+      'openai-insecure-api-key.' + token,
+    ]);
+
+    ws.onopen = () => {
+      setStatus('connected', 'Connected — configuring session...');
+
+      ws.send(JSON.stringify({
+        type: 'session.update',
+        session: {
+          type: 'transcription',
+          audio: {
+            input: {
+              format: { type: 'audio/pcm', rate: 24000 },
+              transcription: {
+                model: selectedModel,
+                ...(selectedLang && { language: selectedLang }),
+              },
+              noise_reduction: {
+                type: 'near_field',
+              },
+              turn_detection: {
+                type: 'server_vad',
+                threshold: 0.5,
+                prefix_padding_ms: 300,
+                silence_duration_ms: 500,
+              },
+            },
+          },
+        },
+      }));
+
+      modelBadge.textContent = `Model: ${selectedModel} | ${langSelect.options[langSelect.selectedIndex].text}`;
+      setStatus('recording', 'Recording — speak now');
+      connectMicrophone();
+    };
+
+    ws.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+
+      switch (data.type) {
+        case 'input_audio_buffer.committed': {
+          const itemId = data.item_id;
+          if (itemId && !itemOrder.includes(itemId)) {
+            if (data.previous_item_id) {
+              const prevIdx = itemOrder.indexOf(data.previous_item_id);
+              if (prevIdx !== -1) {
+                itemOrder.splice(prevIdx + 1, 0, itemId);
+              } else {
+                itemOrder.push(itemId);
+              }
+            } else {
+              itemOrder.push(itemId);
+            }
+          }
+          currentDelta = '';
+          rebuildCommittedText();
+          break;
+        }
+
+        case 'conversation.item.input_audio_transcription.delta': {
+          currentDelta += (data.delta || '');
+          rebuildCommittedText();
+          break;
+        }
+
+        case 'conversation.item.input_audio_transcription.completed': {
+          const itemId = data.item_id;
+          if (itemId) {
+            itemTranscripts[itemId] = data.transcript || '';
+          }
+          currentDelta = '';
+          rebuildCommittedText();
+          break;
+        }
+
+        case 'error': {
+          console.error('OpenAI error:', data.error);
+          break;
+        }
+      }
+    };
+
+    ws.onerror = () => stopRecording();
+
+    ws.onclose = () => {
+      cleanupAudio();
+      setStatus('', 'Disconnected');
+      btnStart.disabled = false;
+      btnStop.disabled = true;
+    };
+
+  } catch (err) {
+    console.error('Start failed:', err);
+    stopRecording();
+  }
+}
+
+async function connectMicrophone() {
+  try {
+    const workletUrl = 'data:application/javascript,' + encodeURIComponent(WORKLET_CODE);
+    await audioContext.audioWorklet.addModule(workletUrl);
+
+    const source = audioContext.createMediaStreamSource(mediaStream);
+    workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
+
+    workletNode.port.onmessage = (event) => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        const base64Audio = arrayBufferToBase64(event.data);
+        ws.send(JSON.stringify({
+          type: 'input_audio_buffer.append',
+          audio: base64Audio,
+        }));
+      }
+    };
+
+    source.connect(workletNode);
+    workletNode.connect(audioContext.destination);
+
+  } catch (err) {
+    console.error('Microphone connect failed:', err);
+    stopRecording();
+  }
+}
+
+function cleanupAudio() {
+  if (workletNode) {
+    workletNode.disconnect();
+    workletNode = null;
+  }
+  if (audioContext) {
+    audioContext.close().catch(() => {});
+    audioContext = null;
+  }
+  if (mediaStream) {
+    mediaStream.getTracks().forEach(t => t.stop());
+    mediaStream = null;
+  }
+}
+
+function stopRecording() {
+  cleanupAudio();
+  if (ws) {
+    try {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.close(1000);
+      }
+    } catch {}
+    ws = null;
+  }
+  currentDelta = '';
+  interimEl.textContent = '';
+  setStatus('', 'Disconnected');
+  btnStart.disabled = false;
+  btnStop.disabled = true;
+  modelSelect.disabled = false;
+  langSelect.disabled = false;
+  modelBadge.textContent = `Model: ${modelSelect.value}`;
+}
+
+btnStart.addEventListener('click', startRecording);
+btnStop.addEventListener('click', stopRecording);
+
+btnCopy.addEventListener('click', () => {
+  const text = committedTranscripts.join(' ');
+  if (!text) return;
+  navigator.clipboard.writeText(text).then(() => {
+    btnCopy.textContent = 'Copied!';
+    setTimeout(() => { btnCopy.textContent = 'Copy'; }, 1500);
+  });
+});
+
+btnClear.addEventListener('click', () => {
+  committedTranscripts = [];
+  itemTranscripts = {};
+  itemOrder = [];
+  currentDelta = '';
+  committedEl.textContent = '';
+  interimEl.textContent = '';
+  placeholder.style.display = 'block';
+});
+</script>
+
+</body>
+</html>

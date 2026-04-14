@@ -130,13 +130,6 @@
     color: #e1e4e8;
   }
 
-  .transcript-interim {
-    font-size: 0.95rem;
-    line-height: 1.7;
-    color: #6e7681;
-    font-style: italic;
-  }
-
   .transcript-placeholder {
     color: #484f58;
     font-size: 0.9rem;
@@ -179,7 +172,6 @@
   <div class="transcript-section" id="transcriptSection">
     <div class="transcript-placeholder" id="placeholder">Transcription will appear here...</div>
     <div class="transcript-committed" id="committedText"></div>
-    <div class="transcript-interim" id="interimText"></div>
   </div>
 </div>
 
@@ -229,7 +221,6 @@ const statusDot    = $('#statusDot');
 const statusText   = $('#statusText');
 const modelBadge   = $('#modelBadge');
 const committedEl  = $('#committedText');
-const interimEl    = $('#interimText');
 const placeholder  = $('#placeholder');
 const transcriptSection = $('#transcriptSection');
 
@@ -238,7 +229,6 @@ let audioContext = null;
 let mediaStream = null;
 let workletNode = null;
 let committedTranscripts = [];
-let currentDelta = '';
 let itemTranscripts = {};
 let itemOrder = [];
 let itemCommitTimestamps = {};
@@ -253,10 +243,8 @@ function setStatus(state, text) {
 
 function rebuildCommittedText() {
   committedTranscripts = itemOrder.map(id => itemTranscripts[id]).filter(Boolean);
-  const hasContent = committedTranscripts.length > 0 || currentDelta;
-  placeholder.style.display = hasContent ? 'none' : 'block';
+  placeholder.style.display = committedTranscripts.length > 0 ? 'none' : 'block';
   committedEl.textContent = committedTranscripts.join(' ');
-  interimEl.textContent = currentDelta;
   transcriptSection.scrollTop = transcriptSection.scrollHeight;
 }
 
@@ -363,13 +351,6 @@ async function startRecording() {
               }
             }
           }
-          currentDelta = '';
-          rebuildCommittedText();
-          break;
-        }
-
-        case 'conversation.item.input_audio_transcription.delta': {
-          currentDelta += (data.delta || '');
           rebuildCommittedText();
           break;
         }
@@ -387,7 +368,6 @@ async function startRecording() {
               delete itemCommitTimestamps[itemId];
             }
           }
-          currentDelta = '';
           rebuildCommittedText();
           break;
         }
@@ -466,8 +446,6 @@ function stopRecording() {
     } catch {}
     ws = null;
   }
-  currentDelta = '';
-  interimEl.textContent = '';
   itemCommitTimestamps = {};
   latencySamples = [];
   latencyBadge.textContent = 'Latency: --';
@@ -497,9 +475,7 @@ btnClear.addEventListener('click', () => {
   itemOrder = [];
   itemCommitTimestamps = {};
   latencySamples = [];
-  currentDelta = '';
   committedEl.textContent = '';
-  interimEl.textContent = '';
   placeholder.style.display = 'block';
   latencyBadge.textContent = 'Latency: --';
 });
